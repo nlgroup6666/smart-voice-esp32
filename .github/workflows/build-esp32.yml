@@ -5,6 +5,7 @@ on:
     branches: [ "main" ]
     paths:
       - 'firmware/**'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -22,7 +23,7 @@ jobs:
       - name: Install ESP32 Core & WiFiManager
         run: |
           arduino-cli config init
-          arduino-cli config add board_manager.additional_urls https://githubusercontent.com
+          arduino-cli config add board_manager.additional_urls https://github.io
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
           arduino-cli lib install "WiFiManager"
