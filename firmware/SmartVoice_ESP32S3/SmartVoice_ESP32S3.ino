@@ -9,7 +9,7 @@
 #include <WiFiManager.h>
 
 // ================= PHIEN BAN FIRMWARE & GITHUB OTA =================
-#define FIRMWARE_VERSION "1.0.1"
+#define FIRMWARE_VERSION "1.0.2"
 
 // ================= CAU HINH CHAN PHAN CUNG =================
 #define I2S_BCLK     16
@@ -26,7 +26,7 @@
 // ================= BIEN CAU HINH LUU FLASH =================
 Preferences prefs;
 bool   isMaster         = false;
-String serverIP         = "192.168.1.100";
+String serverIP         = "192.168.1.168";
 String wakeWord         = "Chào trợ lý";
 String voiceRegion      = "nam";
 String voiceStyle       = "haihuoc";
@@ -199,7 +199,7 @@ void startConfigPortal(bool forcePortal) {
   wm.setCustomHeadElement("<meta charset=\"UTF-8\">");
 
   prefs.begin("voice_cfg", true);
-  String savedIP     = prefs.getString("server_ip", "192.168.1.100");
+  String savedIP     = prefs.getString("server_ip", "192.168.1.168");
   String savedRole   = prefs.getBool("is_master", false) ? "1" : "0";
   String savedChan   = String(prefs.getInt("channel", 6));
   String savedWW     = prefs.getString("wake_word", "Chào trợ lý");
@@ -406,7 +406,7 @@ void setup() {
   prefs.begin("voice_cfg", true);
   isMaster    = prefs.getBool("is_master", false);
   wifiChannel = prefs.getInt("channel", 6);
-  serverIP    = prefs.getString("server_ip", "192.168.1.100");
+  serverIP    = prefs.getString("server_ip", "192.168.1.168");
   wakeWord    = prefs.getString("wake_word", "Chào trợ lý");
   voiceRegion = prefs.getString("region", "nam");
   voiceStyle  = prefs.getString("style", "haihuoc");
