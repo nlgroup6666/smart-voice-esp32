@@ -22,10 +22,10 @@ jobs:
 
       - name: Install ESP32 Core & WiFiManager
         run: |
-          H1="https://githubusercontent.com"
-          P1="espressif/arduino-esp32/gh-pages/package_esp32_index.json"
+          DOMAIN="https://githubusercontent.com"
+          PATH_URL="espressif/arduino-esp32/gh-pages/package_esp32_index.json"
           arduino-cli config init
-          arduino-cli config add board_manager.additional_urls "https://${H1}/${P1}"
+          arduino-cli config add board_manager.additional_urls "https://${DOMAIN}/${PATH_URL}"
           arduino-cli core update-index
           arduino-cli core install esp32:esp32
           arduino-cli lib install "WiFiManager"
@@ -41,8 +41,8 @@ jobs:
       - name: Create version.json
         run: |
           VER=$(grep '#define FIRMWARE_VERSION' firmware/SmartVoice_ESP32S3/SmartVoice_ESP32S3.ino | awk -F'"' '{print $2}')
-          BIN_URL="https://github.com{{ github.repository }}/releases/latest/download/SmartVoice_ESP32S3.ino.bin"
-          echo "{\"version\": \"$VER\", \"url\": \"$BIN_URL\"}" > build_out/version.json
+          REPO="${{ github.repository }}"
+          echo "{\"version\": \"$VER\", \"url\": \"https://github.com{REPO}/releases/latest/download/SmartVoice_ESP32S3.ino.bin\"}" > build_out/version.json
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
