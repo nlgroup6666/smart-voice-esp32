@@ -9,7 +9,7 @@
 #include <WiFiManager.h>
 
 // ================= PHIEN BAN FIRMWARE & GITHUB OTA =================
-#define FIRMWARE_VERSION "1.0.0"
+#define FIRMWARE_VERSION "1.0.1"
 
 // ================= CAU HINH CHAN PHAN CUNG =================
 #define I2S_BCLK     16
@@ -32,6 +32,7 @@ String voiceRegion      = "nam";
 String voiceStyle       = "haihuoc";
 int    wifiChannel      = 6;
 bool   shouldSaveConfig = false;
+volatile bool slaveOtaTrigger = false;
 
 // Thong so thu am & VAD
 #define SAMPLE_RATE         16000
@@ -41,6 +42,10 @@ bool   shouldSaveConfig = false;
 #define WAKE_SILENCE_MS     650
 #define CMD_SILENCE_MS      1200
 #define PRE_ROLL_BYTES      12800
+
+// Ma lenh dac biet qua ESP-NOW de kich hoat OTA toan bo Slave
+#define OTA_MAGIC_SEQ       0xFFFFFFFF
+#define OTA_MAGIC_LEN       999
 
 typedef struct __attribute__((packed)) {
   uint32_t seq;
@@ -105,7 +110,7 @@ void checkGithubOTA() {
   HTTPClient http;
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   http.begin(client, versionUrl);
-  http.setTimeout(5000);
+  http.setTimeout(6000);
   int httpCode = http.GET();
 
   if (httpCode == 200) {
@@ -120,7 +125,7 @@ void checkGithubOTA() {
       binUrl.replace("\"", ""); binUrl.trim();
 
       if (remoteVer.length() > 0 && remoteVer != String(FIRMWARE_VERSION) && binUrl.startsWith("https://")) {
-        Serial.printf("[OTA] Co ban moi %s -> Dang cap nhat...\n", remoteVer.c_str());
+        Serial.printf("[OTA] Co ban moi %s -> Dang tai ve nap...\n", remoteVer.c_str());
         setLedColor(0, 40, 40);
         httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
         httpUpdate.update(client, binUrl);
@@ -128,6 +133,22 @@ void checkGithubOTA() {
     }
   }
   http.end();
+}
+
+// Kich hoat OTA dong loat cho ca Master va toan bo Slave
+void triggerNetworkWideOTA() {
+  Serial.println("[OTA] Dang gui lenh cap nhat toi toan bo Slave...");
+  AudioPacket otaCmd;
+  otaCmd.seq = OTA_MAGIC_SEQ;
+  otaCmd.dataLen = OTA_MAGIC_LEN;
+  
+  // Gui 5 lan de dam bao moi Slave trong nha deu nhan duoc
+  for (int i = 0; i < 5; i++) {
+    esp_now_send(broadcastAddress, (uint8_t*)&otaCmd, sizeof(AudioPacket));
+    delay(40);
+  }
+  delay(300);
+  ESP.restart(); // Khoi dong lai Master de tu dong keo OTA luc boot
 }
 
 // ================= KHOI TAO LOA & MICRO I2S =================
@@ -263,11 +284,21 @@ void processConversation(size_t audioBytes) {
   http.addHeader("Content-Type", "application/octet-stream");
   http.addHeader("X-Voice-Region", voiceRegion);
   http.addHeader("X-Voice-Style", voiceStyle);
+  
+  // Dang ky nhan Header lenh he thong tu n8n
+  const char* headerKeys[] = {"X-System-Command"};
+  http.collectHeaders(headerKeys, 1);
   http.setTimeout(25000);
 
   int httpCode = http.POST(recordBuffer, audioBytes);
+  bool doOtaAfterSpeech = false;
 
   if (httpCode == 200) {
+    String sysCmd = http.header("X-System-Command");
+    if (sysCmd == "OTA_UPDATE") {
+      doOtaAfterSpeech = true;
+    }
+
     setLedColor(30, 0, 40);
     WiFiClient* stream = http.getStreamPtr();
     uint8_t* headerSkip = (uint8_t*)malloc(44);
@@ -296,6 +327,11 @@ void processConversation(size_t audioBytes) {
   }
   http.end();
   setLedColor(0, 0, 0);
+
+  // Neu nguoi dung ra lenh cap nhat -> phat xong cau tra loi thi tien hanh OTA toan nha
+  if (doOtaAfterSpeech) {
+    triggerNetworkWideOTA();
+  }
 }
 
 void listenCommandAndRespond() {
@@ -340,6 +376,11 @@ void listenCommandAndRespond() {
 void OnDataRecv(const esp_now_recv_info_t *info, const uint8_t *incomingData, int len) {
   if (!isMaster && len == sizeof(AudioPacket)) {
     AudioPacket *rxPacket = (AudioPacket *)incomingData;
+    // Kiem tra xem co phai goi lenh kich hoat OTA tu Master khong
+    if (rxPacket->seq == OTA_MAGIC_SEQ && rxPacket->dataLen == OTA_MAGIC_LEN) {
+      slaveOtaTrigger = true;
+      return;
+    }
     i2sSpk.write(rxPacket->audio, rxPacket->dataLen);
   }
 }
@@ -404,6 +445,13 @@ void setup() {
 }
 
 void loop() {
+  // Neu Slave nhan duoc lenh OTA tu Master -> khoi dong lai de tai ban moi
+  if (!isMaster && slaveOtaTrigger) {
+    Serial.println("[SLAVE] Nhan lenh OTA tu Master! Dang khoi dong lai...");
+    delay(200);
+    ESP.restart();
+  }
+
   if (digitalRead(BTN_ACTION) == LOW) {
     unsigned long pressTime = millis();
     while (digitalRead(BTN_ACTION) == LOW) {
@@ -466,4 +514,3 @@ void loop() {
     delay(100);
   }
 }
-
