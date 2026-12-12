@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nạp Firmware Smart Voice ESP32-S3</title>
+  <script type="module" src="https://unpkg.com"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; }
+    .card { background: #1e293b; padding: 2.5rem; border-radius: 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.4); max-width: 440px; text-align: center; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.5rem; color: #38bdf8; }
+    p { color: #94a3b8; line-height: 1.6; margin-bottom: 1.5rem; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Smart Voice AI Homelab</h1>
+    <p>Cắm cáp USB vào mạch <b>ESP32-S3</b> trên trình duyệt Chrome hoặc Edge và bấm nút bên dưới để nạp trực tiếp từ GitHub.</p>
+    <esp-web-install-button manifest="./manifest.json"></esp-web-install-button>
+  </div>
+</body>
+</html>
