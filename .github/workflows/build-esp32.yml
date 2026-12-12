@@ -1,0 +1,51 @@
+name: Auto Build & Release ESP32-S3 Firmware
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'firmware/**'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Arduino CLI
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 Core & WiFiManager
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://githubusercontent.com
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32
+          arduino-cli lib install "WiFiManager"
+
+      - name: Compile ESP32-S3 Firmware
+        run: |
+          mkdir -p build_out
+          arduino-cli compile \
+            --fqbn esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=default \
+            --output-dir build_out \
+            firmware/SmartVoice_ESP32S3
+
+      - name: Create version.json
+        run: |
+          VER=$(grep '#define FIRMWARE_VERSION' firmware/SmartVoice_ESP32S3/SmartVoice_ESP32S3.ino | awk -F'"' '{print $2}')
+          echo "{\"version\": \"$VER\", \"url\": \"https://github.com\"}" > build_out/version.json
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Smart Voice Firmware Latest
+          files: |
+            build_out/SmartVoice_ESP32S3.ino.bin
+            build_out/SmartVoice_ESP32S3.ino.merged.bin
+            build_out/version.json
