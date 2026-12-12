@@ -10,21 +10,18 @@
 
 // ================= PHIEN BAN FIRMWARE & GITHUB OTA =================
 #define FIRMWARE_VERSION "1.0.0"
-const char* GITHUB_VERSION_URL = "https://github.com";
 
 // ================= CAU HINH CHAN PHAN CUNG =================
-// Loa MAX98357A (Master & Slave)
 #define I2S_BCLK     16
 #define I2S_LRC      15
 #define I2S_DOUT     7
 
-// Micro INMP441 (Chi Master)
 #define I2S_MIC_SCK  5
 #define I2S_MIC_WS   4
 #define I2S_MIC_SD   6
 
-#define BTN_ACTION      0   // Bam 1 lan de noi ngay | Giu >3s mo trang cau hinh
-#define LED_BUILTIN_RGB 48  // Den LED RGB bao trang thai
+#define BTN_ACTION      0
+#define LED_BUILTIN_RGB 48
 
 // ================= BIEN CAU HINH LUU FLASH =================
 Preferences prefs;
@@ -63,7 +60,6 @@ uint8_t* wakeBuffer   = nullptr;
 uint8_t preRollBuffer[PRE_ROLL_BYTES];
 size_t  preRollIdx = 0;
 
-// 2 kenh I2S doc lap theo chuan ESP32 Core 3.x / 4.x
 I2SClass i2sSpk;
 I2SClass i2sMic;
 
@@ -101,12 +97,14 @@ void checkGithubOTA() {
   if (WiFi.status() != WL_CONNECTED) return;
   Serial.println("[OTA] Kiem tra cap nhat tu GitHub...");
 
+  String versionUrl = String("https://github.com") + "/nlgroup6666/smart-voice-esp32/releases/latest/download/version.json";
+
   WiFiClientSecure client;
   client.setInsecure();
 
   HTTPClient http;
   http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.begin(client, GITHUB_VERSION_URL);
+  http.begin(client, versionUrl);
   http.setTimeout(5000);
   int httpCode = http.GET();
 
@@ -132,7 +130,7 @@ void checkGithubOTA() {
   http.end();
 }
 
-// ================= KHOI TAO LOA & MICRO I2S CHUAN MOI =================
+// ================= KHOI TAO LOA & MICRO I2S =================
 void setupI2SSpeaker() {
   i2sSpk.setPins(I2S_BCLK, I2S_LRC, I2S_DOUT, -1);
   if (!i2sSpk.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT)) {
@@ -304,3 +302,11 @@ void listenCommandAndRespond() {
   bool hasSpoken = false;
 
   while (totalBytes + 240 <= MAX_RECORD_BYTES) {
+    size_t bytesRead = i2sMic.readBytes((char*)(recordBuffer + totalBytes), 240);
+    if (bytesRead == 0) {
+      delay(2);
+      continue;
+    }
+
+    int16_t* samples = (int16_t*)(recordBuffer + totalBytes);
+    long sum = 0;
