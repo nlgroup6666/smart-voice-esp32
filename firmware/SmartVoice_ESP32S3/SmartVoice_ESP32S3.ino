@@ -26,10 +26,10 @@
 // ================= BIEN CAU HINH LUU FLASH =================
 Preferences prefs;
 bool   isMaster         = false;
-char   serverIP[32]     = "192.168.1.100";
-char   wakeWord[64]     = "Chào trợ lý";
-char   voiceRegion[16]  = "nam";
-char   voiceStyle[16]   = "haihuoc";
+String serverIP         = "192.168.1.100";
+String wakeWord         = "Chào trợ lý";
+String voiceRegion      = "nam";
+String voiceStyle       = "haihuoc";
 int    wifiChannel      = 6;
 bool   shouldSaveConfig = false;
 
@@ -40,6 +40,7 @@ bool   shouldSaveConfig = false;
 #define VAD_THRESHOLD       650
 #define WAKE_SILENCE_MS     650
 #define CMD_SILENCE_MS      1200
+#define PRE_ROLL_BYTES      12800
 
 typedef struct __attribute__((packed)) {
   uint32_t seq;
@@ -53,12 +54,11 @@ uint32_t packetSeq = 0;
 
 const size_t MAX_RECORD_BYTES = SAMPLE_RATE * 2 * MAX_RECORD_SEC;
 const size_t MAX_WAKE_BYTES   = SAMPLE_RATE * 2 * MAX_WAKE_SEC;
-uint8_t* recordBuffer = nullptr;
-uint8_t* wakeBuffer   = nullptr;
-
-#define PRE_ROLL_BYTES 12800
-uint8_t preRollBuffer[PRE_ROLL_BYTES];
-size_t  preRollIdx = 0;
+uint8_t* recordBuffer  = nullptr;
+uint8_t* wakeBuffer    = nullptr;
+uint8_t* preRollBuffer = nullptr;
+uint8_t* loopChunk     = nullptr;
+size_t   preRollIdx    = 0;
 
 I2SClass i2sSpk;
 I2SClass i2sMic;
@@ -71,11 +71,11 @@ void saveConfigCallback() {
   shouldSaveConfig = true;
 }
 
-String urlEncodeUTF8(const char* str) {
+String urlEncodeUTF8(String str) {
   String encoded = "";
   char c, code0, code1;
-  for (size_t i = 0; str[i] != '\0'; i++) {
-    c = str[i];
+  for (size_t i = 0; i < str.length(); i++) {
+    c = str.charAt(i);
     if (isalnum((unsigned char)c) || c == '-' || c == '_' || c == '.' || c == '~') {
       encoded += c;
     } else if (c == ' ') {
@@ -146,24 +146,28 @@ void setupI2SMic() {
 }
 
 void playBeep() {
-  int16_t beepBuf[120];
+  int16_t* beepBuf = (int16_t*)malloc(240);
+  if (!beepBuf) return;
   for (int i = 0; i < 120; i++) {
     beepBuf[i] = (int16_t)(sin(2.0 * PI * 880.0 * i / SAMPLE_RATE) * 4000);
   }
   for (int j = 0; j < 15; j++) {
-    i2sSpk.write((uint8_t*)beepBuf, sizeof(beepBuf));
+    i2sSpk.write((uint8_t*)beepBuf, 240);
   }
-  memset(beepBuf, 0, sizeof(beepBuf));
+  memset(beepBuf, 0, 240);
   for (int j = 0; j < 4; j++) {
-    i2sSpk.write((uint8_t*)beepBuf, sizeof(beepBuf));
+    i2sSpk.write((uint8_t*)beepBuf, 240);
   }
+  free(beepBuf);
 }
 
 void silenceSpeaker() {
-  uint8_t zeros[240] = {0};
+  uint8_t* zeros = (uint8_t*)calloc(240, 1);
+  if (!zeros) return;
   for (int i = 0; i < 6; i++) {
-    i2sSpk.write(zeros, sizeof(zeros));
+    i2sSpk.write(zeros, 240);
   }
+  free(zeros);
 }
 
 // ================= CONG CAU HINH SMART PORTAL CHUAN UTF-8 =================
@@ -233,7 +237,7 @@ void startConfigPortal(bool forcePortal) {
 bool verifyVietnameseWakeWord(size_t audioBytes) {
   HTTPClient http;
   String encodedWake = urlEncodeUTF8(wakeWord);
-  String url = "http://" + String(serverIP) + ":5000/wake?wake=" + encodedWake;
+  String url = "http://" + serverIP + ":5000/wake?wake=" + encodedWake;
   
   http.begin(url);
   http.addHeader("Content-Type", "application/octet-stream");
@@ -254,11 +258,11 @@ bool verifyVietnameseWakeWord(size_t audioBytes) {
 void processConversation(size_t audioBytes) {
   setLedColor(40, 30, 0);
   HTTPClient http;
-  String url = "http://" + String(serverIP) + ":5678/webhook/esp32-voice";
+  String url = "http://" + serverIP + ":5678/webhook/esp32-voice";
   http.begin(url);
   http.addHeader("Content-Type", "application/octet-stream");
-  http.addHeader("X-Voice-Region", String(voiceRegion));
-  http.addHeader("X-Voice-Style", String(voiceStyle));
+  http.addHeader("X-Voice-Region", voiceRegion);
+  http.addHeader("X-Voice-Style", voiceStyle);
   http.setTimeout(25000);
 
   int httpCode = http.POST(recordBuffer, audioBytes);
@@ -266,11 +270,12 @@ void processConversation(size_t audioBytes) {
   if (httpCode == 200) {
     setLedColor(30, 0, 40);
     WiFiClient* stream = http.getStreamPtr();
-    uint8_t headerSkip[44];
+    uint8_t* headerSkip = (uint8_t*)malloc(44);
 
     unsigned long startWait = millis();
     while (stream->available() < 44 && millis() - startWait < 3000) delay(5);
-    if (stream->available() >= 44) stream->readBytes(headerSkip, 44);
+    if (stream->available() >= 44 && headerSkip) stream->readBytes(headerSkip, 44);
+    if (headerSkip) free(headerSkip);
 
     packetSeq = 0;
 
@@ -302,11 +307,3 @@ void listenCommandAndRespond() {
   bool hasSpoken = false;
 
   while (totalBytes + 240 <= MAX_RECORD_BYTES) {
-    size_t bytesRead = i2sMic.readBytes((char*)(recordBuffer + totalBytes), 240);
-    if (bytesRead == 0) {
-      delay(2);
-      continue;
-    }
-
-    int16_t* samples = (int16_t*)(recordBuffer + totalBytes);
-    long sum = 0;
