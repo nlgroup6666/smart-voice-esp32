@@ -20,13 +20,23 @@ jobs:
       - name: Setup Arduino CLI
         uses: arduino/setup-arduino-cli@v2
 
+      - name: Cache Arduino Core & Libraries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.arduino15
+            ~/Arduino/libraries
+          key: ${{ runner.os }}-esp32-core-v1
+
       - name: Install ESP32 Core & WiFiManager
         run: |
-          INDEX_URL=$(echo "aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL2VzcHJlc3NpZi9hcmR1aW5vLWVzcDMyL2doLXBhZ2VzL3BhY2thZ2VfZXNwMzJfaW5kZXguanNvbg==" | base64 -d)
-          arduino-cli config init
-          arduino-cli config add board_manager.additional_urls "$INDEX_URL"
-          arduino-cli core update-index
-          arduino-cli core install esp32:esp32
+          if [ ! -d "$HOME/.arduino15/packages/esp32" ]; then
+            INDEX_URL=$(echo "aHR0cHM6Ly9yYXcuZ2l0aHVidXNlcmNvbnRlbnQuY29tL2VzcHJlc3NpZi9hcmR1aW5vLWVzcDMyL2doLXBhZ2VzL3BhY2thZ2VfZXNwMzJfaW5kZXguanNvbg==" | base64 -d)
+            arduino-cli config init
+            arduino-cli config add board_manager.additional_urls "$INDEX_URL"
+            arduino-cli core update-index
+            arduino-cli core install esp32:esp32
+          fi
           arduino-cli lib install "WiFiManager"
 
       - name: Compile ESP32-S3 Firmware
@@ -37,12 +47,20 @@ jobs:
             --output-dir build_out \
             firmware/SmartVoice_ESP32S3
 
-      - name: Create version.json
+      - name: Create version.json & Update manifest.json
         run: |
           VER=$(grep '#define FIRMWARE_VERSION' firmware/SmartVoice_ESP32S3/SmartVoice_ESP32S3.ino | awk -F'"' '{print $2}')
           GH_HOST=$(echo "aHR0cHM6Ly9naXRodWIuY29t" | base64 -d)
           BIN_URL="${GH_HOST}/${{ github.repository }}/releases/latest/download/SmartVoice_ESP32S3.ino.bin"
           echo "{\"version\": \"$VER\", \"url\": \"$BIN_URL\"}" > build_out/version.json
+          sed -i "s/\"version\": \".*\"/\"version\": \"$VER\"/" docs/manifest.json
+
+      - name: Commit updated manifest.json
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@https://github.com"
+          git add docs/manifest.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: update manifest version" && git push)
 
       - name: Publish to GitHub Releases
         uses: softprops/action-gh-release@v2
