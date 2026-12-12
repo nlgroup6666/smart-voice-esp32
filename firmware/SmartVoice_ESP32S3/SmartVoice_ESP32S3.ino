@@ -4,7 +4,7 @@
 #include <HTTPClient.h>
 #include <HTTPUpdate.h>
 #include <WiFiClientSecure.h>
-#include <driver/i2s.h>
+#include <ESP_I2S.h>
 #include <Preferences.h>
 #include <WiFiManager.h>
 
@@ -13,12 +13,12 @@
 const char* GITHUB_VERSION_URL = "https://github.com";
 
 // ================= CAU HINH CHAN PHAN CUNG =================
-#define I2S_SPK_PORT I2S_NUM_1
+// Loa MAX98357A (Master & Slave)
 #define I2S_BCLK     16
 #define I2S_LRC      15
 #define I2S_DOUT     7
 
-#define I2S_MIC_PORT I2S_NUM_0
+// Micro INMP441 (Chi Master)
 #define I2S_MIC_SCK  5
 #define I2S_MIC_WS   4
 #define I2S_MIC_SD   6
@@ -62,6 +62,10 @@ uint8_t* wakeBuffer   = nullptr;
 #define PRE_ROLL_BYTES 12800
 uint8_t preRollBuffer[PRE_ROLL_BYTES];
 size_t  preRollIdx = 0;
+
+// 2 kenh I2S doc lap theo chuan ESP32 Core 3.x / 4.x
+I2SClass i2sSpk;
+I2SClass i2sMic;
 
 void setLedColor(uint8_t r, uint8_t g, uint8_t b) {
   neopixelWrite(LED_BUILTIN_RGB, r, g, b);
@@ -128,50 +132,19 @@ void checkGithubOTA() {
   http.end();
 }
 
-// ================= KHOI TAO LOA & MICRO I2S =================
+// ================= KHOI TAO LOA & MICRO I2S CHUAN MOI =================
 void setupI2SSpeaker() {
-  i2s_config_t spk_config = {
-    .mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX),
-    .sample_rate = SAMPLE_RATE,
-    .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT,
-    .channel_format = I2S_CHANNEL_FMT_ONLY_LEFT,
-    .communication_format = I2S_COMM_FORMAT_STAND_I2S,
-    .intr_alloc_flags = ESP_INTR_FLAG_LEVEL1,
-    .dma_buf_count = 8,
-    .dma_buf_len = 256,
-    .use_apll = false,
-    .tx_desc_auto_clear = true
-  };
-  i2s_pin_config_t spk_pins = {
-    .bck_io_num = I2S_BCLK,
-    .ws_io_num = I2S_LRC,
-    .data_out_num = I2S_DOUT,
-    .data_in_num = I2S_PIN_NO_CHANGE
-  };
-  i2s_driver_install(I2S_SPK_PORT, &spk_config, 0, NULL);
-  i2s_set_pin(I2S_SPK_PORT, &spk_pins);
+  i2sSpk.setPins(I2S_BCLK, I2S_LRC, I2S_DOUT, -1);
+  if (!i2sSpk.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT)) {
+    Serial.println("Loi khoi tao Loa I2S!");
+  }
 }
 
 void setupI2SMic() {
-  i2s_config_t mic_config = {
-    .mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_RX),
-    .sample_rate = SAMPLE_RATE,
-    .bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT,
-    .channel_format = I2S_CHANNEL_FMT_ONLY_LEFT,
-    .communication_format = I2S_COMM_FORMAT_STAND_I2S,
-    .intr_alloc_flags = ESP_INTR_FLAG_LEVEL1,
-    .dma_buf_count = 8,
-    .dma_buf_len = 256,
-    .use_apll = false
-  };
-  i2s_pin_config_t mic_pins = {
-    .bck_io_num = I2S_MIC_SCK,
-    .ws_io_num = I2S_MIC_WS,
-    .data_out_num = I2S_PIN_NO_CHANGE,
-    .data_in_num = I2S_MIC_SD
-  };
-  i2s_driver_install(I2S_MIC_PORT, &mic_config, 0, NULL);
-  i2s_set_pin(I2S_MIC_PORT, &mic_pins);
+  i2sMic.setPins(I2S_MIC_SCK, I2S_MIC_WS, -1, I2S_MIC_SD);
+  if (!i2sMic.begin(I2S_MODE_STD, SAMPLE_RATE, I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_MONO, I2S_STD_SLOT_LEFT)) {
+    Serial.println("Loi khoi tao Micro I2S!");
+  }
 }
 
 void playBeep() {
@@ -179,11 +152,20 @@ void playBeep() {
   for (int i = 0; i < 120; i++) {
     beepBuf[i] = (int16_t)(sin(2.0 * PI * 880.0 * i / SAMPLE_RATE) * 4000);
   }
-  size_t written;
   for (int j = 0; j < 15; j++) {
-    i2s_write(I2S_SPK_PORT, beepBuf, sizeof(beepBuf), &written, portMAX_DELAY);
+    i2sSpk.write((uint8_t*)beepBuf, sizeof(beepBuf));
   }
-  i2s_zero_dma_buffer(I2S_SPK_PORT);
+  memset(beepBuf, 0, sizeof(beepBuf));
+  for (int j = 0; j < 4; j++) {
+    i2sSpk.write((uint8_t*)beepBuf, sizeof(beepBuf));
+  }
+}
+
+void silenceSpeaker() {
+  uint8_t zeros[240] = {0};
+  for (int i = 0; i < 6; i++) {
+    i2sSpk.write(zeros, sizeof(zeros));
+  }
 }
 
 // ================= CONG CAU HINH SMART PORTAL CHUAN UTF-8 =================
@@ -293,3 +275,32 @@ void processConversation(size_t audioBytes) {
     if (stream->available() >= 44) stream->readBytes(headerSkip, 44);
 
     packetSeq = 0;
+
+    while (http.connected() || stream->available() > 0) {
+      if (stream->available() > 0) {
+        int len = stream->readBytes(txPacket.audio, 240);
+        if (len > 0) {
+          txPacket.seq = packetSeq++;
+          txPacket.dataLen = len;
+          esp_now_send(broadcastAddress, (uint8_t*)&txPacket, sizeof(AudioPacket));
+          i2sSpk.write(txPacket.audio, len);
+        }
+      } else {
+        delay(1);
+      }
+    }
+    silenceSpeaker();
+  }
+  http.end();
+  setLedColor(0, 0, 0);
+}
+
+void listenCommandAndRespond() {
+  playBeep();
+  setLedColor(0, 40, 0);
+
+  size_t totalBytes = 0;
+  unsigned long lastVoiceTime = millis();
+  bool hasSpoken = false;
+
+  while (totalBytes + 240 <= MAX_RECORD_BYTES) {
