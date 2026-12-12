@@ -307,3 +307,163 @@ void listenCommandAndRespond() {
   bool hasSpoken = false;
 
   while (totalBytes + 240 <= MAX_RECORD_BYTES) {
+    size_t bytesRead = i2sMic.readBytes((char*)(recordBuffer + totalBytes), 240);
+    if (bytesRead == 0) {
+      delay(2);
+      continue;
+    }
+
+    int16_t* samples = (int16_t*)(recordBuffer + totalBytes);
+    long sum = 0;
+    int sampleCount = bytesRead / 2;
+    for (int i = 0; i < sampleCount; i++) sum += abs(samples[i]);
+    int avgVolume = (sampleCount > 0) ? (sum / sampleCount) : 0;
+
+    if (avgVolume > VAD_THRESHOLD) {
+      lastVoiceTime = millis();
+      hasSpoken = true;
+    }
+
+    totalBytes += bytesRead;
+
+    if (hasSpoken && (millis() - lastVoiceTime > CMD_SILENCE_MS)) break;
+    if (!hasSpoken && (millis() - lastVoiceTime > 4500)) break;
+  }
+
+  if (hasSpoken && totalBytes > SAMPLE_RATE) {
+    processConversation(totalBytes);
+  } else {
+    setLedColor(0, 0, 0);
+  }
+}
+
+void OnDataRecv(const esp_now_recv_info_t *info, const uint8_t *incomingData, int len) {
+  if (!isMaster && len == sizeof(AudioPacket)) {
+    AudioPacket *rxPacket = (AudioPacket *)incomingData;
+    i2sSpk.write(rxPacket->audio, rxPacket->dataLen);
+  }
+}
+
+// ================= SETUP & LOOP =================
+void setup() {
+  Serial.begin(115200);
+  pinMode(BTN_ACTION, INPUT_PULLUP);
+  setupI2SSpeaker();
+
+  prefs.begin("voice_cfg", true);
+  bool hasConfig = prefs.isKey("is_master");
+  prefs.end();
+
+  if (!hasConfig || digitalRead(BTN_ACTION) == LOW) {
+    startConfigPortal(true);
+  } else {
+    startConfigPortal(false);
+  }
+
+  checkGithubOTA();
+
+  prefs.begin("voice_cfg", true);
+  isMaster    = prefs.getBool("is_master", false);
+  wifiChannel = prefs.getInt("channel", 6);
+  serverIP    = prefs.getString("server_ip", "192.168.1.100");
+  wakeWord    = prefs.getString("wake_word", "Chào trợ lý");
+  voiceRegion = prefs.getString("region", "nam");
+  voiceStyle  = prefs.getString("style", "haihuoc");
+  prefs.end();
+
+  if (isMaster) {
+    recordBuffer  = (uint8_t*)ps_malloc(MAX_RECORD_BYTES);
+    wakeBuffer    = (uint8_t*)ps_malloc(MAX_WAKE_BYTES);
+    preRollBuffer = (uint8_t*)ps_malloc(PRE_ROLL_BYTES);
+    loopChunk     = (uint8_t*)malloc(240);
+
+    if (!recordBuffer || !wakeBuffer || !preRollBuffer || !loopChunk) {
+      while (1) { setLedColor(40, 0, 0); delay(500); }
+    }
+
+    setupI2SMic();
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    esp_wifi_set_channel(wifiChannel, WIFI_SECOND_CHAN_NONE);
+    esp_now_init();
+
+    esp_now_peer_info_t peerInfo = {};
+    memcpy(peerInfo.peer_addr, broadcastAddress, 6);
+    peerInfo.channel = wifiChannel;
+    peerInfo.encrypt = false;
+    esp_now_add_peer(&peerInfo);
+
+    playBeep();
+  } else {
+    WiFi.disconnect(false);
+    WiFi.mode(WIFI_STA);
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    esp_wifi_set_channel(wifiChannel, WIFI_SECOND_CHAN_NONE);
+    esp_now_init();
+    esp_now_register_recv_cb(OnDataRecv);
+  }
+}
+
+void loop() {
+  if (digitalRead(BTN_ACTION) == LOW) {
+    unsigned long pressTime = millis();
+    while (digitalRead(BTN_ACTION) == LOW) {
+      if (millis() - pressTime > 3000) {
+        startConfigPortal(true);
+      }
+      delay(20);
+    }
+    if (isMaster && (millis() - pressTime < 3000)) {
+      listenCommandAndRespond();
+    }
+  }
+
+  if (isMaster) {
+    size_t bytesRead = i2sMic.readBytes((char*)loopChunk, 240);
+    if (bytesRead == 0) {
+      delay(2);
+      return;
+    }
+
+    for (size_t i = 0; i < bytesRead; i++) {
+      preRollBuffer[preRollIdx] = loopChunk[i];
+      preRollIdx = (preRollIdx + 1) % PRE_ROLL_BYTES;
+    }
+
+    int16_t* samples = (int16_t*)loopChunk;
+    long sum = 0;
+    int sampleCount = bytesRead / 2;
+    for (int i = 0; i < sampleCount; i++) sum += abs(samples[i]);
+    int avgVolume = (sampleCount > 0) ? (sum / sampleCount) : 0;
+
+    if (avgVolume > VAD_THRESHOLD) {
+      size_t totalWakeBytes = 0;
+      for (size_t i = 0; i < PRE_ROLL_BYTES; i++) {
+        wakeBuffer[totalWakeBytes++] = preRollBuffer[(preRollIdx + i) % PRE_ROLL_BYTES];
+      }
+
+      unsigned long lastVoice = millis();
+      while (totalWakeBytes + 240 <= MAX_WAKE_BYTES) {
+        size_t r = i2sMic.readBytes((char*)(wakeBuffer + totalWakeBytes), 240);
+        if (r == 0) {
+          delay(2);
+          continue;
+        }
+        int16_t* s = (int16_t*)(wakeBuffer + totalWakeBytes);
+        long vSum = 0;
+        int sCount = r / 2;
+        for (int i = 0; i < sCount; i++) vSum += abs(s[i]);
+        if (sCount > 0 && (vSum / sCount) > VAD_THRESHOLD) lastVoice = millis();
+
+        totalWakeBytes += r;
+        if (millis() - lastVoice > WAKE_SILENCE_MS) break;
+      }
+
+      if (verifyVietnameseWakeWord(totalWakeBytes)) {
+        listenCommandAndRespond();
+      }
+    }
+  } else {
+    delay(100);
+  }
+}
+
