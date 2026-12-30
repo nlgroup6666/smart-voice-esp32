@@ -42,11 +42,10 @@ jobs:
       - name: Compile ESP32-S3 Firmware
         run: |
           mkdir -p build_out
-          arduino-cli compile \
-            --fqbn esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=default \
+                    arduino-cli compile \
+            --fqbn esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB \
             --output-dir build_out \
             firmware/SmartVoice_ESP32S3
-
       - name: Create version.json & Update manifest.json
         run: |
           VER=$(grep '#define FIRMWARE_VERSION' firmware/SmartVoice_ESP32S3/SmartVoice_ESP32S3.ino | awk -F'"' '{print $2}')
