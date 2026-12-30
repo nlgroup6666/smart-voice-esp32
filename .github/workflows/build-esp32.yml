@@ -42,10 +42,13 @@ jobs:
       - name: Compile ESP32-S3 Firmware
         run: |
           mkdir -p build_out
-            arduino-cli compile \
+          arduino-cli compile \
             --fqbn esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=min_spiffs \
+            --build-property "build.partitions=min_spiffs" \
+            --build-property "upload.maximum_size=1966080" \
             --output-dir build_out \
             firmware/SmartVoice_ESP32S3
+
 
       - name: Create version.json & Update manifest.json
         run: |
