@@ -37,9 +37,10 @@ jobs:
             arduino-cli core update-index
             arduino-cli core install esp32:esp32
           fi
-          arduino-cli lib install "WiFiManager"
+          arduino-cli lib install "WiFiManager" "ArduinoJson"
 
       - name: Compile ESP32-S3 Firmware
+
         run: |
           mkdir -p build_out
           arduino-cli compile \
